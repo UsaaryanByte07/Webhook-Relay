@@ -1,0 +1,12 @@
+{
+    "name": "webhook-relay-monorepo",
+    "private": true,
+    "scripts": {
+        "dev": "pnpm --filter @webhook-relay/api dev",
+        "build": "pnpm -r build",
+        "typecheck": "pnpm -r typecheck"
+    },
+    "devDependencies": {
+        "typescript": "^7.1.2"
+    }
+}
