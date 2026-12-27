@@ -10,7 +10,18 @@ export const createApp = () => {
   const app = express();
 
   // Body parser (1 MB limit protects against oversized payload DoS)
-  app.use(express.json({ limit: "1mb" }));
+  // `verify` runs right after the raw TCP chunks are stitched into a Buffer,
+  // and right before JSON.parse() runs — preserving exact bytes for HMAC verification.
+  app.use(
+    express.json({
+      limit: "1mb",
+      verify(req, _res, buf) {
+        if (buf.length > 0) {
+          (req as Request).rawBody = buf;
+        }
+      },
+    }),
+  );
 
   // Health check route
   app.get("/health", async (_req: Request, res: Response) => {

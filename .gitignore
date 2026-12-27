@@ -4,5 +4,6 @@ dist/
 *.log
 .env.*
 !.env.example
+.vscode/
 
 Self Reference Docs/
