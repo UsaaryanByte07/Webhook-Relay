@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { EVENT_STATUS, type EventStatus } from "@webhook-relay/shared";
 import { db } from "./db/index.js";
 import { endpointRouter } from "./routes/endpoints.routes.js";
+import { ingestRouter } from "./routes/ingest.routes.js";
 import { notFoundHandler } from "./middleware/not-found.js";
 import { errorHandler } from "./middleware/error-handler.js";
 
@@ -51,6 +52,7 @@ export const createApp = () => {
 
   // API feature routes
   app.use("/endpoints", endpointRouter);
+  app.use("/ingest", ingestRouter);
 
   // 404 handler (runs only if no route above matched)
   app.use(notFoundHandler);
