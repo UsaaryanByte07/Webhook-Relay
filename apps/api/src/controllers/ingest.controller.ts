@@ -4,8 +4,9 @@ import type { NextFunction, Request, Response } from "express";
 import {
   EVENT_STATUS,
   WEBHOOK_HEADERS,
+  idempotencyKeySchema,
   ingestEndpointParamSchema,
-  type IngestAcceptedResponse,
+  type IngestResponse,
 } from "@webhook-relay/shared";
 import { db } from "../db/index.js";
 import { endpoints, events } from "../db/schema.js";
@@ -33,6 +34,35 @@ const getSingleHeader = (
 ): string | undefined => {
   const value = headers[name];
   return typeof value === "string" ? value : undefined;
+};
+
+const parseOptionalIdempotencyKey = (
+  headers: IncomingHttpHeaders,
+): string | null => {
+  const rawHeader = headers[WEBHOOK_HEADERS.IDEMPOTENCY_KEY];
+
+  if (rawHeader === undefined) {
+    return null;
+  }
+
+  if (Array.isArray(rawHeader)) {
+    throw new AppError(
+      400,
+      "INVALID_IDEMPOTENCY_KEY",
+      `Duplicate ${WEBHOOK_HEADERS.IDEMPOTENCY_KEY} headers are not allowed`,
+    );
+  }
+
+  const parsed = idempotencyKeySchema.safeParse(rawHeader);
+  if (!parsed.success) {
+    throw new AppError(
+      400,
+      "INVALID_IDEMPOTENCY_KEY",
+      parsed.error.issues[0]?.message ?? "Invalid idempotency key header",
+    );
+  }
+
+  return parsed.data;
 };
 
 /**
@@ -65,7 +95,7 @@ const isJsonObject = (value: unknown): value is Record<string, unknown> => {
 
 export const ingestWebhook = async (
   req: Request,
-  res: Response<IngestAcceptedResponse>,
+  res: Response<IngestResponse>,
   next: NextFunction,
 ): Promise<void> => {
   try {
@@ -125,6 +155,9 @@ export const ingestWebhook = async (
       );
     }
 
+    // Parse optional idempotency key & narrow JSON body AFTER auth passes
+    const idempotencyKey = parseOptionalIdempotencyKey(req.headers);
+
     // Narrow parsed body safely to match events.payload schema type
     const body: unknown = req.body;
     if (!isJsonObject(body)) {
@@ -138,25 +171,43 @@ export const ingestWebhook = async (
     // Persist raw event with status 'pending' before acknowledging
     const sanitizedHeaders = sanitizeHeaders(req.headers);
 
+    // Atomic insert-or-ignore using uq_events_endpoint_idempotency
     const [insertedEvent] = await db
       .insert(events)
       .values({
         endpointId: endpoint.id,
+        idempotencyKey,
         payload: body,
         headers: sanitizedHeaders,
         status: EVENT_STATUS.PENDING,
         attemptsCount: 0,
       })
+      .onConflictDoNothing({
+        target: [events.endpointId, events.idempotencyKey],
+      })
       .returning({ id: events.id });
 
     if (!insertedEvent) {
-      throw new AppError(
-        500,
-        "EVENT_PERSIST_FAILED",
-        "Failed to store incoming webhook event",
-      );
+      if (idempotencyKey === null) {
+        throw new AppError(
+          500,
+          "EVENT_PERSIST_FAILED",
+          "Failed to persist webhook event",
+        );
+      }
+
+      console.info("[ingest] duplicate webhook skipped", {
+        endpointId: endpoint.id,
+        idempotencyKey,
+      });
+
+      res.status(200).json({
+        status: "duplicate",
+        message: "Event already received",
+      });
+      return;
     }
-    
+
     // Return 202 Accepted (background delivery via BullMQ arrives in Week 2)
     res.status(202).json({
       eventId: insertedEvent.id,
