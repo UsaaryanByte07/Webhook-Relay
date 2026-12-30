@@ -4,7 +4,8 @@
     "scripts": {
         "dev": "pnpm --filter @webhook-relay/api dev",
         "build": "pnpm -r build",
-        "typecheck": "pnpm -r typecheck"
+        "typecheck": "pnpm -r typecheck",
+        "test": "pnpm -r test"
     },
     "devDependencies": {
         "typescript": "^7.1.2"
