@@ -12,6 +12,7 @@ import { db } from "../db/index.js";
 import { endpoints, events } from "../db/schema.js";
 import { AppError } from "../utils/app-error.js";
 import { verifyWebhookSignature } from "../utils/webhook-signature.js";
+import { enqueueWebhookDelivery } from "../queue/webhook.queue.js";
 
 /**
  * Headers that must never be persisted to PostgreSQL event logs.
@@ -208,6 +209,24 @@ export const ingestWebhook = async (
       return;
     }
 
+    try {
+      await enqueueWebhookDelivery(insertedEvent.id);
+    } catch (queueError: unknown) {
+      console.error("[ingest] failed to enqueue webhook after DB persist", {
+        eventId: insertedEvent.id,
+        endpointId: endpoint.id,
+        message:
+          queueError instanceof Error
+            ? queueError.message
+            : "Unknown queue error",
+      });
+
+      throw new AppError(
+        500,
+        "QUEUE_ENQUEUE_FAILED",
+        "Webhook was saved but could not be queued for delivery",
+      );
+    }
     // Return 202 Accepted (background delivery via BullMQ arrives in Week 2)
     res.status(202).json({
       eventId: insertedEvent.id,
