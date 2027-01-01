@@ -2,12 +2,17 @@ import "dotenv/config";
 import { createApp } from "./app.js";
 import { pool } from "./db/index.js";
 import { closeWebhookQueue } from "./queue/webhook.queue.js";
+import {
+  closeWebhookWorker,
+  startWebhookWorker
+} from './queue/webhook.worker.js'
 
 const app = createApp();
 const PORT = Number(process.env.PORT) || 4000;
 
 const server = app.listen(PORT, () => {
   console.log(`Webhook Relay API Running on http://localhost:${PORT}`);
+  startWebhookWorker();
 });
 
 let isShuttingDown = false;
@@ -31,6 +36,9 @@ const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
         resolve();
       });
     });
+
+    // Stop pulling new jobs and finish in-flight deliveries while Postgres is still open
+    await closeWebhookWorker();
 
     // Close BullMQ's Redis connection cleanly
     await closeWebhookQueue();
